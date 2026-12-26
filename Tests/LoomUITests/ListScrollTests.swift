@@ -91,6 +91,33 @@ final class ListScrollTests: XCTestCase {
         checkPlacement(view, spacing: 0, "after crossing the next row boundary")
     }
 
+    func testARowInUseStaysWhenItsListScrollsAway() throws {
+        for row in ["ScrollView(.horizontal) { HStack { Rect().frame(width: 2000, height: 40) } }", "ScrollView { Rect().frame(height: 2000) }", "TextField(\"\", text: $typed).id(str(r))"] {
+            let view = try rendered("state typed = \"\"\nScrollView { List(spacing: 0) { for r in range(2000) key r { \(row).frame(height: 40) } } }", width: 300, height: 400), window = makeWindow(view, style: [.titled])
+            defer { window.close() }
+            let list = try XCTUnwrap(view.firstScroll()), rows = try XCTUnwrap(view.runtime.lazyForEaches.first)
+            func scroll(to offset: CGFloat) {
+                view.scroll(list, by: offset - list.scrollOffset.y)
+                let deadline = Date().addingTimeInterval(5)
+                while view.hasPendingPrefetch && Date() < deadline { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.005)) }
+            }
+            scroll(to: 0)
+            let used = try XCTUnwrap(rows.lazyRows?[2]), inner = used.children.first { $0.kind.isScroll }
+            if let inner { inner.kind == .hscroll ? view.scroll(inner, byX: 700) : view.scroll(inner, by: 700) } else { XCTAssertTrue(view.focusField(id: "2")) }
+            let typing = window.firstResponder
+            for offset in [20_000, 0] as [CGFloat] {
+                scroll(to: offset)
+                XCTAssertTrue(rows.lazyRows?[2] === used, "\(row) \(offset)")
+                XCTAssertEqual(inner?.scrollPosition ?? 700, 700, "\(row) \(offset)")
+                XCTAssertTrue(window.firstResponder === typing, "\(row) \(offset)")
+                XCTAssertLessThan(rows.children.count, 80, "\(row) \(offset)")
+            }
+            if let inner { inner.scrollPosition = 0 } else { window.makeFirstResponder(nil) }
+            scroll(to: 20_000)
+            XCTAssertNil(rows.lazyRows?[2], row)
+        }
+    }
+
     func testRealizingRetiredInteriorRowRepairsItsLayer() throws {
         let (view, window) = try make((0..<100).map { ($0, 44) }, spacing: 0)
         defer { window.close() }

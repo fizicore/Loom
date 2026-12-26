@@ -399,18 +399,17 @@ public final class Element {
 
     public var realizedSpan: ClosedRange<Int>? {
         guard let s = scroll, s.lazyRows != nil else { return nil }
-        if !s.realizedKnown {
-            var lo = Int.max, hi = -1
-            for r in children {
-                guard let i = r.locals.last?.asInt else { continue }
-                if i < lo { lo = i }
-                if i > hi { hi = i }
-            }
-            s.realizedLo = lo
-            s.realizedHi = hi
-            s.realizedKnown = true
-        }
+        if !s.realizedKnown { spanRealizedRows() }
         return s.realizedLo <= s.realizedHi ? s.realizedLo...s.realizedHi : nil
+    }
+
+    package func spanRealizedRows(in kept: Range<Int> = 0..<Int.max) {
+        let s = scrollState
+        var lo = Int.max, hi = -1
+        for row in children {
+            if let i = row.locals.last?.asInt, i >= kept.lowerBound, i < kept.upperBound { (lo, hi) = (min(lo, i), max(hi, i)) }
+        }
+        (s.realizedLo, s.realizedHi, s.realizedKnown) = (lo, hi, true)
     }
 
     func setLazyRow(_ i: Int, _ row: Element?) {
@@ -431,6 +430,8 @@ public final class Element {
         if row != nil {
             if i < s.realizedLo { s.realizedLo = i }
             if i > s.realizedHi { s.realizedHi = i }
+            while s.realizedLo > 0, s.lazyRows?[s.realizedLo - 1] != nil { s.realizedLo -= 1 }
+            while s.realizedHi + 1 < s.lazyRows?.count ?? 0, s.lazyRows?[s.realizedHi + 1] != nil { s.realizedHi += 1 }
         } else if s.realizedLo <= s.realizedHi, let n = s.lazyRows?.count {
             if i == s.realizedLo {
                 var k = i + 1

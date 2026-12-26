@@ -419,6 +419,7 @@ final class Renderer {
     var hasPlayableMedia: Bool { inlineMediaLayers.count > 0 || playingHosts.count > 0 || viewportPlaybackHosts.count > 0 || !nativePlayback.isEmpty }
     var onInlineMedia: (() -> Void)?
     var onPagerSettled: ((Element) -> Void)?
+    var holdsInput: ((Element) -> Bool)?
     private var pagerOwner: Element?
     var pagers = false
 
@@ -2337,7 +2338,7 @@ final class Renderer {
             case .kept:
                 break
             case .gone:
-                if e.rendered { detach(e) }
+                if e.rendered, holdsInput?(e) != true { detach(e) }
                 return
             case .waiting:
                 if !prefetchWanted, window.projects(e.frame, in: v) { prefetchWanted = true }

@@ -244,7 +244,7 @@ public final class LoomLayoutSession {
         let lists = followsLists ? LoomListStamps(runtime) : nil
         let result = flush()
         if lists?.differ(in: runtime) == true { listsChanged = true }
-        if visibleRowsOnly, realizeRevealedRows() { flush() }
+        if visibleRowsOnly, runtime.realizeRevealedRows() { flush() }
         return result
     }
 
@@ -258,16 +258,6 @@ public final class LoomLayoutSession {
         if result.animation > asked?.duration ?? 0 { asked = LoomUpdateChange.curve(result.animationCurve, duration: result.animation) }
         flushed?(result, LoomUpdateChange(result, isForced: false, rowsChanged: result.changesChildren, fieldsChanged: false, holdsStill: false, requested: asked?.duration, structuralDuration: structuralAnimation).duration)
         return result
-    }
-
-    private func realizeRevealedRows() -> Bool {
-        var changed = false
-        for rows in runtime.lazyForEaches where rows.layoutParentKind == .hlist && !rows.isConcealed {
-            var node = rows.layoutParent?.layoutParent
-            while let current = node, current.kind != .hscroll { node = current.layoutParent }
-            if let id = node?.unrealisedRevealId, runtime.realizeRow(withId: id, in: rows) != nil { changed = true }
-        }
-        return changed
     }
 
     public func buildMoreRows() {
@@ -385,7 +375,6 @@ public final class LoomLayoutSession {
     private func isHeld(_ rows: Element) -> Bool { engine.holdsHiddenPages && rows.lazyState.isRegisteredLazyList && rows.hiddenPage != nil }
 
     private func releaseDistantRows(in viewport: CGSize) -> Bool {
-        var kept: Set<ObjectIdentifier>?
         var changed = false
         for rows in runtime.lazyForEaches where !rows.isConcealed && !isHeld(rows) {
             guard let window = RowWindow(rows, in: viewport), let span = rows.realizedSpan else { continue }
@@ -398,17 +387,7 @@ public final class LoomLayoutSession {
             guard span.lowerBound < loose.first || span.upperBound >= loose.end else { continue }
             let (first, end) = bounds(keep)
             let header = headers.headerIndex(of: rows)
-            for row in rows.children {
-                guard let index = row.locals.last?.asInt, index < first || index >= end, index != header else { continue }
-                if kept == nil {
-                    var built = Set<ObjectIdentifier>()
-                    for element in keptElements {
-                        var node: Element? = element
-                        while let current = node, built.insert(ObjectIdentifier(current)).inserted { node = current.parent }
-                    }
-                    kept = built
-                }
-                guard !(kept?.contains(ObjectIdentifier(row)) ?? false), !row.holdsScrolledContent else { continue }
+            for index in LoomStaleRows(in: rows, keeping: first..<end)?.indices(in: rows, inUse: keptElements, isHeld: { $0 == header }) ?? [] {
                 runtime.unrealize(rows, row: index)
                 changed = true
             }
@@ -417,9 +396,7 @@ public final class LoomLayoutSession {
     }
 
     private func firstKeptRow(in window: RowWindow, from position: CGFloat) -> Int {
-        guard hostRules.rowKeep != nil else { return window.firstBuiltRow(from: position) }
-        let row = max(0, window.rows.rowOffsets.prefixEnd { $0 < position } - 1)
-        return window.rows.isLazyGrid ? window.rows.gridRowStart(row) : row
+        hostRules.rowKeep != nil ? window.rows.row(before: position) : window.firstBuiltRow(from: position)
     }
 
     private func keptViewports(of rows: Element) -> (keep: CGFloat, slack: CGFloat) {
@@ -537,18 +514,6 @@ extension Element {
 }
 
 private extension Element {
-    var holdsScrolledContent: Bool {
-        var found = false
-        forEachDescendant { found = found || $0.kind.isScroll && !$0.restsAtItsStart }
-        return found
-    }
-
-    var restsAtItsStart: Bool {
-        guard revealed.id == nil else { return false }
-        if kind == .hscroll, rightToLeft { return scrollOffset.x >= contentSize.width - frame.width }
-        return anchorsBottom ? sticksToBottom : scrollOffset == .zero
-    }
-
     func orderRealizedRows() {
         let children = storedChildren
         guard children.count > 1 else { return }

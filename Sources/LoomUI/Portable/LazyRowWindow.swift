@@ -11,11 +11,6 @@ enum LoomRowSearch {
         rows.prefixEnd { origin + offsets[$0] <= y }
     }
 
-    static func last(before y: CGFloat, in list: Element, offsets: [CGFloat]) -> Int {
-        let row = max(0, first(atOrAfter: y, in: offsets) - 1)
-        return list.isLazyGrid ? list.gridRowStart(row) : row
-    }
-
     static func nearest(atOrAfter y: CGFloat, in offsets: [CGFloat]) -> Int? {
         offsets.isEmpty ? nil : min(first(atOrAfter: y, in: offsets), offsets.count - 1)
     }
@@ -86,7 +81,7 @@ struct LoomRowWindow {
 
     func missing(in list: Element, offsets: [CGFloat], limit: Int) -> [Int]? {
         var missing: [Int] = []
-        var row = LoomRowSearch.last(before: lower, in: list, offsets: offsets)
+        var row = list.row(before: lower)
         while findMissing(&row, in: list, offsets: offsets) {
             missing.append(row)
             guard missing.count <= limit else { return nil }
@@ -127,48 +122,5 @@ struct LoomRowSpread {
                 if !list.isLazyRowRealized(above + 1) { return (above + 1, false) }
             }
         }
-    }
-}
-
-struct LoomStaleRows {
-    private let rows: [Element?]
-    private let kept: Range<Int>
-    private let below: Range<Int>
-    private let above: Range<Int>
-
-    init?(in list: Element, offsets: [CGFloat], lower: CGFloat, upper: CGFloat) {
-        guard let span = list.realizedSpan, span.upperBound < offsets.count else { return nil }
-        if offsets[span.lowerBound] >= lower, offsets[span.upperBound] <= upper,
-           (list.layoutParent?.style.spacing ?? 0) >= 0 { return nil }
-        guard let rows = list.lazyRows, rows.count == offsets.count else { return nil }
-        let first = LoomRowSearch.last(before: lower, in: list, offsets: offsets)
-        let end = LoomRowSearch.first(after: upper, in: offsets, rows: first..<offsets.count)
-        self.rows = rows
-        kept = first..<end
-        below = span.lowerBound..<max(span.lowerBound, min(first, span.upperBound + 1))
-        above = max(end, span.lowerBound)..<max(end, span.lowerBound, span.upperBound + 1)
-    }
-
-    func indices(in list: Element, pinned: Int, retained: Int, selected: Int?, limit: Int) -> [Int] {
-        var stale: [Int] = []
-        if below.count + above.count > list.children.count * 4 {
-            for row in list.children {
-                guard let k = row.locals.last?.asInt, k >= 0, k < rows.count else { continue }
-                if !kept.contains(k) && k != pinned && k != retained && k != selected {
-                    stale.append(k)
-                    if stale.count >= limit { break }
-                }
-            }
-            return stale
-        }
-        for k in below where rows[k] != nil && k != pinned && k != retained && k != selected {
-            stale.append(k)
-            if stale.count >= limit { return stale }
-        }
-        for k in above.reversed() where rows[k] != nil && k != pinned && k != retained && k != selected {
-            stale.append(k)
-            if stale.count >= limit { return stale }
-        }
-        return stale
     }
 }
