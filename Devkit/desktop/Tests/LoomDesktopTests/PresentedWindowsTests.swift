@@ -385,6 +385,18 @@ final class PresentedWindowsTests: XCTestCase {
         XCTAssertEqual(second.seen, ["shown", "closing", "hidden"])
     }
 
+    func testAPopUpThatStandsFreeStaysWhileAnyWindowIsOpen() throws {
+        let document = try window(), film = try window()
+        (film._canBecomeKey, film.standsFree) = (false, true)
+        film.orderFront(nil)
+        document.makeKeyAndOrderFront(nil)
+        closeBySystem(Desktop.main)
+        XCTAssertNotNil(presenter.host(of: film))
+        closeBySystem(try XCTUnwrap(presenter.host(of: document)))
+        XCTAssertNil(presenter.host(of: film))
+        XCTAssertEqual(film.seen, ["shown", "closing", "hidden"])
+    }
+
     func testAPopUpLeavesWhenItsWindowIsHiddenAndTakesTheKeysNoMore() throws {
         let document = try window()
         document.makeKeyAndOrderFront(nil)

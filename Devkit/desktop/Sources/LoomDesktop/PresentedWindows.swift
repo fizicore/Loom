@@ -61,6 +61,7 @@ final class PresentedWindows: LoomWindowPresenter {
                 settle()
             }
             if floats { loom_host_float_window(host.id) }
+            if window.standsFree { loom_host_free_window(host.id) }
             host.open(window.title, size: size, at: window.origin == .zero && !floats ? nil : WindowPlace(frame: window.frame), minimumSize: window.minSize == .zero ? nil : window.minSize)
         } catch {
             Log.warn("\(error)")
@@ -122,7 +123,8 @@ final class PresentedWindows: LoomWindowPresenter {
     func settle() {
         let owners = owners
         for (id, popUp) in shown where popUp.floats {
-            let owner = popUp.owner ?? keyOwner ?? owners.first
+            let isLeft = popUp.host.presented?.standsFree == true && !owners.contains { $0 === popUp.owner }
+            let owner = (isLeft ? nil : popUp.owner) ?? keyOwner ?? owners.first
             shown[id]?.owner = owner
             guard !owners.contains(where: { $0 === owner }), let window = popUp.host.presented else { continue }
             withdraw(window)

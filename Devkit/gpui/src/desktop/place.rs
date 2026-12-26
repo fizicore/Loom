@@ -8,7 +8,7 @@ use gpui::{
 use safer_ffi::prelude::*;
 use std::{
     cell::{Cell, RefCell},
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     time::{Duration, Instant},
 };
 
@@ -34,6 +34,7 @@ struct Start {
     minimum: Option<Size<Pixels>>,
     buttons: Option<Point<Pixels>>,
     floats: bool,
+    free: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -59,6 +60,7 @@ thread_local! {
     static MOVED: Cell<Option<extern "C" fn(f32, f32)>> = const { Cell::new(None) };
     static STARTS: RefCell<HashMap<u32, Start>> = RefCell::default();
     static MOVES: RefCell<HashMap<u32, LoomWindowPlace>> = RefCell::default();
+    static FREE: RefCell<HashSet<u32>> = RefCell::default();
     static SCALES: RefCell<HashMap<u32, f32>> = RefCell::default();
     static LAST: Cell<Option<LoomWindowPlace>> = const { Cell::new(None) };
     static CORNER: Cell<Option<Point<Pixels>>> = const { Cell::new(None) };
@@ -195,15 +197,27 @@ fn is_wayland(_: &Window) -> bool {
     false
 }
 
+fn kind(id: u32, free: bool, frame: Bounds<Pixels>, parent: Option<(AnyWindowHandle, Point<Pixels>, bool)>) -> WindowKind {
+    match parent {
+        Some((.., true)) if free => {
+            FREE.with_borrow_mut(|free| free.insert(id));
+            WindowKind::Normal
+        }
+        Some((parent, origin, true)) => anchored(frame, parent, origin),
+        _ => WindowKind::PopUp,
+    }
+}
+
 pub fn floating(id: u32, cx: &mut App) -> Option<(Bounds<Pixels>, WindowKind)> {
     let start = STARTS.with_borrow_mut(|starts| if starts.get(&id)?.floats { starts.remove(&id) } else { None })?;
     let place = start.place.unwrap_or_default();
     let frame = LoomWindowPlace { width: place.width.max(1.), height: place.height.max(1.), ..place }.frame()?;
     let parent = panes::front(cx, |window| (window.window_handle(), corner(window), is_wayland(window)));
-    Some(match parent {
-        Some((parent, origin, true)) => (frame, anchored(frame, parent, origin)),
-        _ => (frame, WindowKind::PopUp),
-    })
+    Some((frame, kind(id, start.free, frame, parent)))
+}
+
+pub fn closed(id: u32) {
+    FREE.with_borrow_mut(|free| free.remove(&id));
 }
 
 pub fn opening(id: u32, extent: Size<Pixels>, near: Option<DisplayId>, cx: &App) -> (WindowBounds, Option<Size<Pixels>>, Option<DisplayId>) {
@@ -256,6 +270,11 @@ pub fn move_asked(cx: &mut App) {
     panes::each_open(cx, |id, window| {
         let Some(place) = moves.get(&id) else { return };
         let Some(mut frame) = place.frame() else { return };
+        if FREE.with_borrow(|free| free.contains(&id)) {
+            let change = frame.size - window.visual_viewport_bounds().size;
+            let stays = change.width.abs() < px(1.) && change.height.abs() < px(1.);
+            return if stays { window.start_window_move() } else { window.resize(frame.size) };
+        }
         let (whole, content) = (window.bounds().size, window.visual_viewport_bounds().size);
         frame.origin = frame.origin - decoration(whole, content);
         frame.size = frame.size + whole - content;
@@ -333,6 +352,13 @@ pub fn loom_host_place_window(id: u32, place: LoomWindowPlace) {
 pub fn loom_host_float_window(id: u32) {
     if !panes::is_open(id) {
         STARTS.with_borrow_mut(|starts| starts.entry(id).or_default().floats = true);
+    }
+}
+
+#[ffi_export]
+pub fn loom_host_free_window(id: u32) {
+    if !panes::is_open(id) {
+        STARTS.with_borrow_mut(|starts| starts.entry(id).or_default().free = true);
     }
 }
 
@@ -570,6 +596,21 @@ mod tests {
         let WindowKind::AnchoredPopup(options) = anchored(bounds(130., 70., 60., 24.), window.into(), point(px(100.), px(50.))) else { panic!("not anchored") };
         assert_eq!(options.anchor_rect.origin, point(px(30.), px(20.)));
         assert!(!options.grab);
+    }
+
+    #[test]
+    fn a_free_window_floats_and_leaves_its_parent_on_wayland() {
+        let mut cx = TestAppContext::single();
+        let parent = cx.add_window(|_, _| gpui::Empty).into();
+        let (frame, corner) = (bounds(130., 70., 250., 140.), point(px(100.), px(50.)));
+        assert_eq!(kind(94, true, frame, Some((parent, corner, true))), WindowKind::Normal);
+        assert!(FREE.with_borrow(|free| free.contains(&94)));
+        closed(94);
+        for (id, free, parent) in [(95, true, Some((parent, corner, false))), (96, false, None), (97, true, None)] {
+            assert_eq!(kind(id, free, frame, parent), WindowKind::PopUp);
+        }
+        assert!(matches!(kind(98, false, frame, Some((parent, corner, true))), WindowKind::AnchoredPopup(_)));
+        assert!(FREE.with_borrow(HashSet::is_empty));
     }
 
     #[test]

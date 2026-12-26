@@ -398,6 +398,7 @@ void loom_host_on_place(void (*_Nonnull changed)(LoomWindowPlace place));
 void loom_host_on_corner(void (*_Nonnull moved)(float x, float y));
 void loom_host_place_window(uint32_t id, LoomWindowPlace place);
 void loom_host_float_window(uint32_t id);
+void loom_host_free_window(uint32_t id);
 void loom_host_takes_mouse(bool takes);
 void loom_host_reframe_window(uint32_t id, LoomWindowPlace place);
 void loom_host_limit_window(uint32_t id, float width, float height);

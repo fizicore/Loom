@@ -126,6 +126,7 @@ pub fn opened(id: u32, window: &Window) {
 
 pub fn closed(id: u32) {
     super::stay::closed(id);
+    super::place::closed(id);
     #[cfg(target_os = "windows")]
     super::window_handle::closed(id);
     #[cfg(any(target_os = "linux", target_os = "windows"))]

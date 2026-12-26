@@ -37,6 +37,7 @@ open class LoomPresentedWindow: LoomViewWindow {
     public var closeInterceptor: (() -> Bool)?
     public var onToggleFullScreen: ((Bool) -> Void)?
     public var _canBecomeKey = true
+    public var standsFree = false
     public private(set) var isShownFullScreen = false
     @_spi(LoomDesktop) public private(set) var isBecomingKey = false
 
