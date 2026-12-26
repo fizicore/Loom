@@ -1,4 +1,6 @@
 use super::{access, carry, drag_out, drops, field, frame, glass, glide::Momentum, held_keys, media, panes, place, shield, stage, stages, stay, surface, text, wm};
+#[cfg(target_os = "windows")]
+use super::clipboard;
 #[cfg(target_os = "linux")]
 use super::webkit;
 use gpui::{
@@ -74,6 +76,8 @@ thread_local! {
     static SHADERS: RefCell<Option<std::path::PathBuf>> = const { RefCell::new(None) };
     #[cfg(target_os = "windows")]
     static PREPARED: Cell<Option<ManuallyDrop<Rc<dyn Platform>>>> = const { Cell::new(None) };
+    #[cfg(target_os = "windows")]
+    static WRITING_FILES: Cell<bool> = const { Cell::new(false) };
     static PASTE: Cell<Option<extern "C" fn()>> = const { Cell::new(None) };
     static PRESENCE: RefCell<Vec<extern "C" fn(bool, bool)>> = const { RefCell::new(Vec::new()) };
     static SCROLL_START: Cell<Option<extern "C" fn()>> = const { Cell::new(None) };
@@ -482,7 +486,34 @@ fn button(b: MouseButton) -> u32 {
     }
 }
 
-fn paste(cx: &mut App) {
+#[cfg(target_os = "windows")]
+fn paste(window: &mut Window, cx: &mut App) {
+    if !clipboard::offers_files_without_paths() {
+        return paste_ready(cx);
+    }
+    if WRITING_FILES.replace(true) {
+        return;
+    }
+    let read = cx.read_clipboard_async(gpui::ClipboardKind::Standard);
+    let paste = async move |cx: &mut gpui::AsyncWindowContext| {
+        let item = read.await.ok().flatten();
+        WRITING_FILES.set(false);
+        let Some(item) = item else { return };
+        let _ = cx.update(|window, cx| {
+            panes::enter(window);
+            clipboard::paste_written_files(&item, || paste_ready(cx));
+            settle(window, cx);
+        });
+    };
+    window.spawn(cx, paste).detach();
+}
+
+#[cfg(not(target_os = "windows"))]
+fn paste(_: &mut Window, cx: &mut App) {
+    paste_ready(cx);
+}
+
+fn paste_ready(cx: &mut App) {
     if let Some(paste) = PASTE.get() {
         paste();
     } else if let Some(text) = cx.read_clipboard(gpui::ClipboardKind::Standard).and_then(|item| item.text()) {
@@ -513,7 +544,7 @@ pub fn settle(window: &mut Window, cx: &mut App) {
     #[cfg(any(target_os = "linux", target_os = "windows"))]
     super::window_icon::show(panes::current(), window);
     if PENDING.with_borrow_mut(|p| std::mem::take(&mut p.paste)) {
-        paste(cx);
+        paste(window, cx);
     }
     if PENDING.with_borrow_mut(|p| std::mem::take(&mut p.paste_selection)) {
         if let Some(text) = selected(cx) {
@@ -714,7 +745,7 @@ impl Render for Screen {
                 });
                 let is_character = event.prefer_character_input;
                 if !is_character && key == "v" && letter_shortcut(modifiers) {
-                    paste(cx);
+                    paste(window, cx);
                 } else if let Some(code) = code(key, modifiers).filter(|_| !is_character) {
                     held_keys::press(event, NAMED[code as usize]);
                     input(|h| (h.key)(0, code, mask(modifiers) | u32::from(event.is_held) << 5));

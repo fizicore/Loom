@@ -46,7 +46,7 @@ final class ClipboardTransport: WindowsClipboardTransport {
     private static func isLinkAlone(_ formats: [Format]) -> Bool { formats.contains(.url) && !formats.contains(.text) }
 
     private static func format(_ format: Format) -> WindowsClipboardFormat? {
-        if case let .named(name) = format { return known[name.lowercased()] ?? .registered(name) }
+        if case let .named(name) = format { return name == "FileGroupDescriptorW" ? .dropFiles : known[name.lowercased()] ?? .registered(name) }
         return standard[format]
     }
 
